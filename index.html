@@ -22,7 +22,6 @@
 </head>
 <body>
     <div class="max-w-4xl mx-auto p-4 md:p-8">
-        
         <div id="taskView">
             <header class="mb-6 flex justify-between items-center">
                 <div>
@@ -55,8 +54,7 @@
                 </div>
             </div>
 
-            <div id="taskList" class="space-y-4">
-                </div>
+            <div id="taskList" class="space-y-4"></div>
         </div>
 
         <div id="scheduleView" class="hidden">
@@ -97,6 +95,37 @@
             <span class="text-[10px] mt-1 font-black uppercase tracking-tighter">History</span>
         </button>
     </nav>
+
+    <div id="editModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-[2.5rem] w-full max-w-sm p-8 shadow-2xl overflow-hidden">
+            <h2 class="text-2xl font-black text-slate-800 mb-1 text-center">Edit Review</h2>
+            <p id="editTaskTitle" class="text-slate-400 text-sm font-bold text-center mb-6"></p>
+            
+            <div class="mb-6">
+                <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-3 text-center">Self Evaluation</label>
+                <div class="flex items-center justify-center gap-4 bg-slate-50 py-4 rounded-3xl">
+                    <div id="editStarInput" class="flex gap-1 text-2xl">
+                        <i class="far fa-star cursor-pointer text-amber-400" data-val="1"></i>
+                        <i class="far fa-star cursor-pointer text-amber-400" data-val="2"></i>
+                        <i class="far fa-star cursor-pointer text-amber-400" data-val="3"></i>
+                        <i class="far fa-star cursor-pointer text-amber-400" data-val="4"></i>
+                        <i class="far fa-star cursor-pointer text-amber-400" data-val="5"></i>
+                    </div>
+                    <span id="editRatingText" class="font-black text-slate-700 text-xl">0.0</span>
+                </div>
+            </div>
+
+            <div class="mb-8">
+                <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-2 ml-1">Comments</label>
+                <textarea id="editComment" class="w-full bg-slate-50 border-none rounded-2xl px-5 py-4 outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-700" rows="4"></textarea>
+            </div>
+
+            <div class="flex flex-col gap-3">
+                <button id="saveEditBtn" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition text-lg">Save Changes</button>
+                <button onclick="toggleModal('editModal')" class="w-full py-2 text-slate-400 font-bold text-sm">Cancel</button>
+            </div>
+        </div>
+    </div>
 
     <div id="taskModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-[2rem] w-full max-w-md p-8 shadow-2xl">
@@ -156,6 +185,7 @@
         let tasks = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
         let currentViewDate = new Date();
         let selectedRating = 0;
+        let editingTaskId = null;
 
         function updateStorage() {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
@@ -217,36 +247,72 @@
             };
         }
 
-        function deleteTask(id) {
-            if(confirm('このタスクの記録を消去しますか？')) {
-                tasks = tasks.filter(t => t.id !== id);
+        // --- クイック編集モード (画像のデザインを再現) ---
+        function openEditModal(id) {
+            editingTaskId = id;
+            const task = tasks.find(t => t.id === id);
+            document.getElementById('editTaskTitle').innerText = task.title;
+            document.getElementById('editComment').value = task.comment || '';
+            setEditStars(task.rating);
+            toggleModal('editModal');
+        }
+
+        function setEditStars(val) {
+            selectedRating = val;
+            document.getElementById('editRatingText').innerText = parseFloat(val).toFixed(1);
+            document.querySelectorAll('#editStarInput i').forEach(s => {
+                s.className = s.dataset.val <= Math.floor(val) ? 'fas fa-star text-amber-400 cursor-pointer' : 'far fa-star text-amber-400 cursor-pointer';
+            });
+        }
+
+        document.querySelectorAll('#editStarInput i').forEach(star => {
+            star.onclick = () => setEditStars(star.dataset.val);
+        });
+
+        document.getElementById('saveEditBtn').onclick = () => {
+            const task = tasks.find(t => t.id === editingTaskId);
+            task.rating = selectedRating;
+            task.comment = document.getElementById('editComment').value;
+            updateStorage();
+            toggleModal('editModal');
+            renderCalendar();
+            // 詳細パネルの再描画
+            const dateStr = task.completedAt.split('T')[0];
+            const dayTasks = tasks.filter(t => t.status === 'done' && t.completedAt?.startsWith(dateStr));
+            showDayDetail(dateStr, dayTasks);
+        };
+
+        function revertTask(id) {
+            if(confirm('このタスクを進行中に戻しますか？')) {
+                const task = tasks.find(t => t.id === id);
+                task.status = 'todo';
+                task.completedAt = null;
+                task.rating = 0;
                 updateStorage();
-                renderTasks();
+                document.getElementById('dayDetail').classList.add('hidden');
+                switchView('task');
             }
         }
 
-        // --- Weekly Stats のロジック修正 ---
+        function deleteTask(id) {
+            if(confirm('この記録を完全に削除しますか？')) {
+                tasks = tasks.filter(t => t.id !== id);
+                updateStorage();
+                renderTasks();
+                renderCalendar();
+                document.getElementById('dayDetail').classList.add('hidden');
+            }
+        }
+
         function updateWeeklyStats() {
             const now = new Date();
-            const day = now.getDay();
-            const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-            const tempDate = new Date(now);
-            const startOfWeek = new Date(tempDate.setDate(diff));
+            const startOfWeek = new Date(now.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1)));
             startOfWeek.setHours(0,0,0,0);
-
             const weeklyTasks = tasks.filter(t => t.completedAt && new Date(t.completedAt) >= startOfWeek);
-            
-            // 平均スコアの計算
-            const avg = weeklyTasks.length 
-                ? (weeklyTasks.reduce((sum, t) => sum + parseFloat(t.rating), 0) / weeklyTasks.length).toFixed(1)
-                : "0.0";
-            
+            const avg = weeklyTasks.length ? (weeklyTasks.reduce((sum, t) => sum + parseFloat(t.rating), 0) / weeklyTasks.length).toFixed(1) : "0.0";
             document.getElementById('weeklyAvg').innerText = avg;
             document.getElementById('weeklyCountText').innerText = `${weeklyTasks.length} tasks completed this week`;
-            
-            // プログレスバーを「平均スコア (0-5)」に基づき計算 (例: 5.0 = 100%)
-            const progressPercentage = Math.min((parseFloat(avg) / 5) * 100, 100);
-            document.getElementById('weeklyProgress').style.width = `${progressPercentage}%`;
+            document.getElementById('weeklyProgress').style.width = `${(avg/5)*100}%`;
         }
 
         function renderCalendar() {
@@ -263,22 +329,10 @@
                 const dayTasks = tasks.filter(t => t.status === 'done' && t.completedAt?.startsWith(dateStr));
                 const avgRating = dayTasks.length ? (dayTasks.reduce((sum, t) => sum + parseFloat(t.rating), 0) / dayTasks.length).toFixed(1) : 0;
                 const isToday = new Date().toISOString().startsWith(dateStr);
-                let scoreColorClass = 'text-slate-400';
-                let bgColorClass = '';
-                if (dayTasks.length > 0) {
-                    if (avgRating <= 2.0) { scoreColorClass = 'text-rose-600'; bgColorClass = 'bg-rose-50'; }
-                    else if (avgRating <= 4.0) { scoreColorClass = 'text-emerald-600'; bgColorClass = 'bg-emerald-50'; }
-                    else { scoreColorClass = 'text-indigo-600'; bgColorClass = 'bg-indigo-50'; }
-                }
                 const dayEl = document.createElement('div');
-                dayEl.className = `calendar-day p-2 text-xs cursor-pointer flex flex-col items-center ${isToday ? 'ring-2 ring-inset ring-slate-800 bg-white' : ''} ${bgColorClass}`;
-                dayEl.innerHTML = `
-                    <span class="font-bold ${isToday ? 'text-slate-900 underline underline-offset-4' : 'text-slate-400'}">${d}</span>
-                    ${dayTasks.length ? `
-                        <div class="mt-auto mb-1 flex flex-col items-center">
-                            <span class="bg-slate-800 text-white text-[8px] px-1.5 py-0.5 rounded-full font-black">${dayTasks.length}</span>
-                            <span class="${scoreColorClass} font-black mt-0.5 text-[10px]">⭐${avgRating}</span>
-                        </div>` : ''}`;
+                dayEl.className = `calendar-day p-2 text-xs cursor-pointer flex flex-col items-center ${isToday ? 'ring-2 ring-inset ring-slate-800 bg-white' : ''}`;
+                dayEl.innerHTML = `<span class="font-bold ${isToday ? 'text-slate-900' : 'text-slate-400'}">${d}</span>
+                    ${dayTasks.length ? `<div class="mt-auto flex flex-col items-center"><span class="bg-slate-800 text-white text-[8px] px-1.5 py-0.5 rounded-full font-black">${dayTasks.length}</span><span class="text-indigo-600 font-black mt-0.5 text-[10px]">⭐${avgRating}</span></div>` : ''}`;
                 dayEl.onclick = () => showDayDetail(dateStr, dayTasks);
                 container.appendChild(dayEl);
             }
@@ -289,15 +343,22 @@
             detail.classList.remove('hidden');
             document.getElementById('detailDate').querySelector('span').innerText = `${date} の実績`;
             const list = document.getElementById('detailTasks');
-            list.innerHTML = dayTasks.length ? '' : '<p class="text-slate-400 text-sm italic">この日の完了タスクはありません</p>';
+            list.innerHTML = dayTasks.length ? '' : '<p class="text-slate-400 text-sm italic text-center py-4">この日の完了タスクはありません</p>';
             dayTasks.forEach(t => {
                 list.innerHTML += `
-                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <div class="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm transition hover:shadow-md">
                     <div class="flex justify-between items-start mb-2">
-                        <strong class="text-slate-700">${t.title}</strong>
-                        <span class="bg-amber-50 text-amber-600 px-2 py-0.5 rounded text-[10px] font-black italic">⭐ SCORE ${t.rating}</span>
+                        <strong class="text-slate-700 text-lg">${t.title}</strong>
+                        <div class="flex gap-3 text-slate-300">
+                            <button onclick="openEditModal(${t.id})" class="hover:text-indigo-600 transition"><i class="fas fa-edit"></i></button>
+                            <button onclick="revertTask(${t.id})" class="hover:text-indigo-600 transition"><i class="fas fa-undo-alt"></i></button>
+                            <button onclick="deleteTask(${t.id})" class="hover:text-red-400 transition"><i class="fas fa-trash"></i></button>
+                        </div>
                     </div>
-                    <p class="text-xs text-slate-500 leading-relaxed">${t.comment || '振り返りコメントなし'}</p>
+                    <div class="flex items-center gap-2 mb-2">
+                        <span class="bg-amber-50 text-amber-600 px-3 py-1 rounded-full text-[10px] font-black italic">⭐ SCORE ${t.rating}</span>
+                    </div>
+                    <p class="text-sm text-slate-500 leading-relaxed">${t.comment || '振り返りコメントなし'}</p>
                 </div>`;
             });
             window.scrollTo({ top: detail.offsetTop - 20, behavior: 'smooth' });
@@ -305,9 +366,7 @@
 
         function setStars(val) {
             selectedRating = val;
-            document.querySelectorAll('#starInput i').forEach(s => { s.className = s.dataset.val <= val ? 'fas fa-star text-amber-400 cursor-pointer scale-110' : 'far fa-star text-slate-200 cursor-pointer'; });
-            const zBtn = document.getElementById('zeroBtn');
-            zBtn.className = (val == 0) ? 'text-[10px] font-black px-3 py-1 border border-red-400 rounded-full text-red-500 bg-red-50 transition' : 'text-[10px] font-black px-3 py-1 border border-slate-200 rounded-full text-slate-400 transition';
+            document.querySelectorAll('#starInput i').forEach(s => { s.className = s.dataset.val <= val ? 'fas fa-star text-amber-400' : 'far fa-star text-slate-200'; });
         }
 
         document.querySelectorAll('#starInput i').forEach(star => { star.onclick = () => setStars(star.dataset.val); });
